@@ -9,6 +9,7 @@ set -eu
 OS_URL="${OS_URL:-http://localhost:9200}"
 DASH_URL="${DASH_URL:-http://localhost:5601}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
+export OS_URL DASH_URL
 
 wait_for() {
   name="$1"; url="$2"; tries=60
@@ -25,40 +26,30 @@ wait_for() {
   return 1
 }
 
-put_json() {
-  label="$1"; method="$2"; url="$3"; file="$4"
-  echo "-> $label"
-  curl -fsS -X "$method" "$url" -H 'Content-Type: application/json' --data-binary "@$file"
-  echo
-}
-
 wait_for "OpenSearch" "$OS_URL/_cluster/health"
+wait_for "OpenSearch Dashboards" "$DASH_URL/api/status" || echo "Dashboards not ready, index patterns will be skipped."
 
-# 1. Ingest pipeline must exist before the template references it.
-put_json "ingest pipeline"  PUT "$OS_URL/_ingest/pipeline/app-logs-pipeline" "$DIR/01-ingest-pipeline.json"
-# 2. Composable index template (mappings, settings, default pipeline).
-put_json "index template"   PUT "$OS_URL/_index_template/app-logs"           "$DIR/02-index-template.json"
-# 3. Index State Management policy (auto-attaches to new app-logs-* indices).
-put_json "ISM policy"       PUT "$OS_URL/_plugins/_ism/policies/app-logs-lifecycle" "$DIR/03-ism-policy.json" \
-  || echo "ISM policy exists already (updating an existing policy needs seq_no/primary_term; delete it first to change it)."
+# 1. Shared ingest pipeline (referenced by the data stream template).
+echo "-> ingest pipeline"
+curl -fsS -X PUT "$OS_URL/_ingest/pipeline/app-logs-pipeline" \
+  -H 'Content-Type: application/json' --data-binary "@$DIR/01-ingest-pipeline.json"
+echo
 
-# 4. Alerting monitor. Skipped if one with the same name exists.
+# 2. Onboard the sample source in dev and prod (same flow you repeat for every new source).
+sh "$DIR/onboard-source.sh" dev  webapp 14d
+sh "$DIR/onboard-source.sh" prod webapp 90d
+
+# 3. Alerting monitor. Skipped if one with the same name exists.
 if curl -fsS -X POST "$OS_URL/_plugins/_alerting/monitors/_search" \
      -H 'Content-Type: application/json' \
-     -d '{"query":{"match_phrase":{"monitor.name":"app-logs high error count"}}}' \
+     -d '{"query":{"match_phrase":{"monitor.name":"webapp high error count"}}}' \
    | grep -q '"value":0'; then
-  put_json "alerting monitor" POST "$OS_URL/_plugins/_alerting/monitors" "$DIR/04-alert-monitor.json"
+  echo "-> alerting monitor"
+  curl -fsS -X POST "$OS_URL/_plugins/_alerting/monitors" \
+    -H 'Content-Type: application/json' --data-binary "@$DIR/04-alert-monitor.json"
+  echo
 else
   echo "-> alerting monitor already exists, skipping"
-fi
-
-# 5. Dashboards index pattern (best effort: Dashboards may still be starting).
-if wait_for "OpenSearch Dashboards" "$DASH_URL/api/status"; then
-  echo "-> Dashboards index pattern"
-  curl -sS -X POST "$DASH_URL/api/saved_objects/index-pattern/app-logs" \
-    -H 'osd-xsrf: true' -H 'Content-Type: application/json' \
-    -d '{"attributes":{"title":"app-logs-*","timeFieldName":"@timestamp"}}' || true
-  echo
 fi
 
 echo "Bootstrap complete."
