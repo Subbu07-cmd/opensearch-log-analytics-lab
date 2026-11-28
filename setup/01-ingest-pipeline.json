@@ -1,0 +1,46 @@
+{
+  "description": "Normalise application logs: parse timestamp, lowercase level, bucket latency, stamp ingest time",
+  "processors": [
+    {
+      "date": {
+        "field": "ts",
+        "target_field": "@timestamp",
+        "formats": [
+          "ISO8601"
+        ]
+      }
+    },
+    {
+      "lowercase": {
+        "field": "level",
+        "ignore_missing": true
+      }
+    },
+    {
+      "script": {
+        "lang": "painless",
+        "source": "if (ctx.latency_ms != null) { ctx.latency_bucket = ctx.latency_ms < 100 ? 'fast' : (ctx.latency_ms < 500 ? 'ok' : 'slow'); }"
+      }
+    },
+    {
+      "set": {
+        "field": "event_ingested",
+        "value": "{{_ingest.timestamp}}"
+      }
+    },
+    {
+      "remove": {
+        "field": "ts",
+        "ignore_missing": true
+      }
+    }
+  ],
+  "on_failure": [
+    {
+      "set": {
+        "field": "pipeline_error",
+        "value": "{{ _ingest.on_failure_message }}"
+      }
+    }
+  ]
+}
