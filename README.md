@@ -2,7 +2,7 @@
 
 A hands-on local lab that practises the real log-onboarding flow: Fluent Bit ships application logs into OpenSearch data streams, governed by ISM rollover policies, with ingest pipelines, alerting, aggregations, PPL/SQL and Dashboards.
 
-> **Status:** written without a running Docker daemon, so the stack has **not been run end to end**. JSON, YAML, Python and shell syntax were checked. If something fails on first start, check `docker compose logs` and fix the API call named in the error.
+> **Status:** tested end to end on Docker Desktop for Mac (Apple Silicon) with Docker Compose v2: both data streams fill, the ISM policy attaches to each backing index, the ingest pipeline enriches documents and the example aggregations return results.
 
 ## Data flow
 
