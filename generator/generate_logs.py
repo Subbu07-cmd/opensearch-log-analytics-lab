@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """Synthetic application log generator for the OpenSearch lab (stdlib only).
 
+Writes JSON lines to log files, like a real app would. Fluent Bit tails the files
+and ships them to OpenSearch data streams, so the generator never talks to OpenSearch.
+
 Env vars:
-  OS_URL              OpenSearch URL              (default http://localhost:9200)
-  DOCS_PER_SECOND     steady-state rate           (default 20)
-  BACKFILL_MINUTES    history to load at start    (default 60)
-  ERROR_SPIKES        periodic error bursts       (default true)
+  LOG_DIR             where to write files        (default ./logs)
+  DOCS_PER_SECOND     steady-state rate, all envs (default 20)
+  BACKFILL_MINUTES    history written at start    (default 60)
+  ERROR_SPIKES        periodic checkout error bursts (default true)
 """
 import json
 import os
 import random
-import sys
 import time
-import urllib.request
-import urllib.error
 from datetime import datetime, timedelta, timezone
 
-OS_URL = os.environ.get("OS_URL", "http://localhost:9200").rstrip("/")
+LOG_DIR = os.environ.get("LOG_DIR", "./logs")
 RATE = int(os.environ.get("DOCS_PER_SECOND", "20"))
 BACKFILL = int(os.environ.get("BACKFILL_MINUTES", "60"))
 SPIKES = os.environ.get("ERROR_SPIKES", "true").lower() == "true"
+
+# env -> share of traffic
+ENVS = {"dev": 0.2, "prod": 0.8}
 
 SERVICES = {
     "checkout":  ["/cart", "/pay", "/order"],
@@ -64,65 +67,44 @@ def make_doc(ts, spike=False):
     }
 
 
-def bulk(docs):
-    lines = []
-    for d in docs:
-        day = d["ts"][:10]
-        lines.append(json.dumps({"index": {"_index": f"app-logs-{day}"}}))
-        lines.append(json.dumps(d))
-    body = ("\n".join(lines) + "\n").encode()
-    req = urllib.request.Request(
-        OS_URL + "/_bulk", data=body, method="POST",
-        headers={"Content-Type": "application/x-ndjson"},
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        out = json.loads(resp.read())
-    if out.get("errors"):
-        bad = [i for i in out["items"] if i["index"].get("error")]
-        print(f"bulk: {len(bad)} item errors, e.g. {bad[0]['index']['error']}", file=sys.stderr)
+def pick_env():
+    r = random.random()
+    acc = 0.0
+    for env, share in ENVS.items():
+        acc += share
+        if r < acc:
+            return env
+    return "prod"
 
 
-def wait_ready():
-    for _ in range(60):
-        try:
-            urllib.request.urlopen(OS_URL + "/_cluster/health", timeout=5)
-            return
-        except (urllib.error.URLError, OSError):
-            time.sleep(5)
-    sys.exit("OpenSearch not reachable")
+def open_files():
+    os.makedirs(LOG_DIR, exist_ok=True)
+    return {env: open(os.path.join(LOG_DIR, f"webapp-{env}.log"), "a", buffering=1) for env in ENVS}
 
 
-def backfill():
+def backfill(files):
     if BACKFILL <= 0:
         return
     now = datetime.now(timezone.utc)
     total = BACKFILL * 60 * max(RATE // 4, 1)
-    print(f"Backfilling {total} docs over {BACKFILL} minutes ...", flush=True)
-    batch = []
-    for _ in range(total):
-        ts = now - timedelta(seconds=random.uniform(0, BACKFILL * 60))
-        batch.append(make_doc(ts))
-        if len(batch) >= 1000:
-            bulk(batch)
-            batch = []
-    if batch:
-        bulk(batch)
+    print(f"Backfilling {total} lines over {BACKFILL} minutes ...", flush=True)
+    stamps = sorted(now - timedelta(seconds=random.uniform(0, BACKFILL * 60)) for _ in range(total))
+    for ts in stamps:
+        files[pick_env()].write(json.dumps(make_doc(ts)) + "\n")
 
 
 def main():
-    wait_ready()
-    backfill()
-    print(f"Streaming ~{RATE} docs/s. Ctrl+C to stop.", flush=True)
+    files = open_files()
+    backfill(files)
+    print(f"Streaming ~{RATE} lines/s into {LOG_DIR}. Ctrl+C to stop.", flush=True)
     tick = 0
     while True:
         tick += 1
         # Every 10 minutes, a 2-minute checkout error burst (drives the alert monitor).
         spike = SPIKES and (tick % 600) >= 480
         now = datetime.now(timezone.utc)
-        try:
-            bulk([make_doc(now, spike) for _ in range(RATE)])
-        except (urllib.error.URLError, OSError) as exc:
-            print(f"bulk failed: {exc}", file=sys.stderr)
+        for _ in range(RATE):
+            files[pick_env()].write(json.dumps(make_doc(now, spike)) + "\n")
         time.sleep(1)
 
 
