@@ -3,6 +3,8 @@ name: opensearch-log-analytics-lab
 # Single-node OpenSearch + Dashboards for local learning.
 # The security plugin is DISABLED to keep the lab simple (plain HTTP, no login).
 # Never run this configuration on a shared or internet-facing host.
+#
+# Data flow:  generator -> log files -> Fluent Bit -> data streams dev_webapp / prod_webapp
 
 services:
   opensearch:
@@ -45,7 +47,7 @@ services:
       opensearch:
         condition: service_healthy
 
-  # One-shot job: applies the pipeline, template, lifecycle policy, alert and index pattern.
+  # One-shot job: ingest pipeline, then the onboarding flow for dev and prod, then the alert.
   bootstrap:
     image: curlimages/curl:8.10.1
     container_name: os-lab-bootstrap
@@ -62,18 +64,32 @@ services:
         condition: service_started
     restart: "no"
 
-  # Continuously indexes synthetic application logs.
+  # Writes synthetic application logs to files, like an app would.
   generator:
     build: ./generator
     container_name: os-lab-generator
     environment:
-      - OS_URL=http://opensearch:9200
+      - LOG_DIR=/logs
       - DOCS_PER_SECOND=20
       - BACKFILL_MINUTES=60
       - ERROR_SPIKES=true
+    volumes:
+      - logs:/logs
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+  # Tails the log files and ships them to the data streams.
+  fluent-bit:
+    image: fluent/fluent-bit:3.1.9
+    container_name: os-lab-fluent-bit
+    volumes:
+      - ./fluent-bit:/fluent-bit/etc:ro
+      - logs:/logs:ro
     depends_on:
       bootstrap:
         condition: service_completed_successfully
 
 volumes:
   os-data:
+  logs:
