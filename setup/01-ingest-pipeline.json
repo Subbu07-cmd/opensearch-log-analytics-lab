@@ -1,15 +1,6 @@
 {
-  "description": "Normalise application logs: parse timestamp, lowercase level, bucket latency, stamp ingest time",
+  "description": "Normalise application logs: lowercase level, bucket latency, stamp ingest time",
   "processors": [
-    {
-      "date": {
-        "field": "ts",
-        "target_field": "@timestamp",
-        "formats": [
-          "ISO8601"
-        ]
-      }
-    },
     {
       "lowercase": {
         "field": "level",
@@ -26,12 +17,6 @@
       "set": {
         "field": "event_ingested",
         "value": "{{_ingest.timestamp}}"
-      }
-    },
-    {
-      "remove": {
-        "field": "ts",
-        "ignore_missing": true
       }
     }
   ],
