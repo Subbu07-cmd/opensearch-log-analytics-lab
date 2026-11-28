@@ -1,0 +1,79 @@
+name: opensearch-log-analytics-lab
+
+# Single-node OpenSearch + Dashboards for local learning.
+# The security plugin is DISABLED to keep the lab simple (plain HTTP, no login).
+# Never run this configuration on a shared or internet-facing host.
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:2.17.1
+    container_name: os-lab-node
+    environment:
+      - cluster.name=os-lab
+      - node.name=os-lab-node
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - DISABLE_SECURITY_PLUGIN=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "9200:9200"
+    volumes:
+      - os-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -Eq '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  dashboards:
+    image: opensearchproject/opensearch-dashboards:2.17.1
+    container_name: os-lab-dashboards
+    environment:
+      - OPENSEARCH_HOSTS=["http://opensearch:9200"]
+      - DISABLE_SECURITY_DASHBOARDS_PLUGIN=true
+    ports:
+      - "5601:5601"
+    depends_on:
+      opensearch:
+        condition: service_healthy
+
+  # One-shot job: applies the pipeline, template, lifecycle policy, alert and index pattern.
+  bootstrap:
+    image: curlimages/curl:8.10.1
+    container_name: os-lab-bootstrap
+    environment:
+      - OS_URL=http://opensearch:9200
+      - DASH_URL=http://dashboards:5601
+    volumes:
+      - ./setup:/setup:ro
+    entrypoint: ["sh", "/setup/bootstrap.sh"]
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      dashboards:
+        condition: service_started
+    restart: "no"
+
+  # Continuously indexes synthetic application logs.
+  generator:
+    build: ./generator
+    container_name: os-lab-generator
+    environment:
+      - OS_URL=http://opensearch:9200
+      - DOCS_PER_SECOND=20
+      - BACKFILL_MINUTES=60
+      - ERROR_SPIKES=true
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+volumes:
+  os-data:
