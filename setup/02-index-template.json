@@ -1,7 +1,8 @@
 {
   "index_patterns": [
-    "app-logs-*"
+    "__NAME__"
   ],
+  "data_stream": {},
   "priority": 100,
   "template": {
     "settings": {
