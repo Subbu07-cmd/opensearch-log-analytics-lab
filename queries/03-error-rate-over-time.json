@@ -1,0 +1,36 @@
+{
+  "size": 0,
+  "query": {
+    "range": {
+      "@timestamp": {
+        "gte": "now-1h"
+      }
+    }
+  },
+  "aggs": {
+    "per_minute": {
+      "date_histogram": {
+        "field": "@timestamp",
+        "fixed_interval": "1m"
+      },
+      "aggs": {
+        "errors": {
+          "filter": {
+            "term": {
+              "level": "error"
+            }
+          }
+        },
+        "error_rate_pct": {
+          "bucket_script": {
+            "buckets_path": {
+              "e": "errors._count",
+              "t": "_count"
+            },
+            "script": "params.t > 0 ? 100.0 * params.e / params.t : 0"
+          }
+        }
+      }
+    }
+  }
+}
