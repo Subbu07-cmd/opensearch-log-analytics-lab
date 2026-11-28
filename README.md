@@ -24,6 +24,16 @@ make explain     # ISM policy attached to the backing indices
 
 Open Dashboards at http://localhost:5601 and pick the `dev_webapp` or `prod_webapp` index pattern in Discover.
 
+## Screenshots
+
+Discover on the `prod_webapp` data stream, with the pipeline-added fields (`latency_bucket`, `event_ingested`):
+
+![Discover on prod_webapp](docs/images/discover.png)
+
+The ISM policy for the same stream (rollover, retain, delete, 90-day retention):
+
+![ISM policy prod_webapp](docs/images/ism-policy.png)
+
 ## Onboard another source (the real flow, in miniature)
 
 ```bash
