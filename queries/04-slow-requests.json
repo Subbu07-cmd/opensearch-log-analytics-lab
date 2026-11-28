@@ -1,0 +1,34 @@
+{
+  "size": 10,
+  "sort": [
+    {
+      "latency_ms": "desc"
+    }
+  ],
+  "_source": [
+    "@timestamp",
+    "service",
+    "endpoint",
+    "status_code",
+    "latency_ms",
+    "trace_id"
+  ],
+  "query": {
+    "bool": {
+      "filter": [
+        {
+          "term": {
+            "latency_bucket": "slow"
+          }
+        },
+        {
+          "range": {
+            "@timestamp": {
+              "gte": "now-1h"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
